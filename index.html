@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<title>Ultimate BlockCraft</title>
+<style>
+body{margin:0;overflow:hidden;background:#87CEEB;font-family:monospace}
+canvas{display:block;image-rendering:pixelated}
+#ui{position:absolute;top:10px;left:50%;transform:translateX(-50%);display:flex;gap:5px}
+.slot{width:50px;height:50px;background:#999;border:3px solid #333;
+text-align:center;line-height:50px;font-weight:bold;cursor:pointer}
+.selected{border:3px solid yellow}
+#hp{position:absolute;top:10px;left:10px;color:red;font-size:20px}
+#craft{position:absolute;bottom:10px;left:10px;background:#222;color:#fff;padding:10px}
+</style>
+</head>
+<body>
+
+<div id="hp"></div>
+<div id="ui"></div>
+<div id="craft">
+Craft:
+<button onclick="craft('plank')">Plank</button>
+<button onclick="craft('stick')">Stick</button>
+<button onclick="saveGame()">Save</button>
+<button onclick="loadGame()">Load</button>
+</div>
+
+<canvas id="game"></canvas>
+
+<script>
+// ====== BASIC ======
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+canvas.width=innerWidth;
+canvas.height=innerHeight;
+
+const TILE=32;
+const CHUNK=16;
+const GRAVITY=0.5;
+
+let keys={};
+document.addEventListener("keydown",e=>keys[e.key]=true);
+document.addEventListener("keyup",e=>keys[e.key]=false);
+
+// ====== PLAYER ======
+let player={
+x:200,y:0,w:28,h:28,
+dx:0,dy:0,onGround:false,hp:5
+};
+
+let cameraX=0;
+
+// ====== INVENTORY ======
+let inventory={dirt:20,grass:10,wood:5};
+let selected="dirt";
+
+function updateUI(){
+let ui=document.getElementById("ui");
+ui.innerHTML="";
+for(let item in inventory){
+let div=document.createElement("div");
+div.className="slot";
+if(item==selected)div.classList.add("selected");
+div.innerText=item[0].toUpperCase()+"("+inventory[item]+")";
+div.onclick=()=>{selected=item;updateUI();}
+ui.appendChild(div);
+}
+document.getElementById("hp").innerText="HP: "+player.hp;
+}
+updateUI();
+
+// ====== WORLD ======
+let chunks={};
+
+function chunkKey(cx,cy){return cx+","+cy;}
+
+function generateChunk(cx,cy){
+let chunk=[];
+for(let y=0;y<CHUNK;y++){
+chunk[y]=[];
+for(let x=0;x<CHUNK;x++){
+let gx=cx*CHUNK+x;
+let height=20+Math.floor(Math.sin(gx*0.1)*5);
+
+if(cy*CHUNK+y>height) chunk[y][x]="stone";
+else if(cy*CHUNK+y==height){
+chunk[y][x]="grass";
+if(Math.random()<0.05) generateTree(chunk,x,y);
+}
+else chunk[y][x]=null;
+}
+}
+chunks[chunkKey(cx,cy)]=chunk;
+}
+
+function generateTree(chunk,x,y){
+for(let i=1;i<=3;i++)
+if(chunk[y-i]) chunk[y-i][x]="wood";
+
+if(chunk[y-4])
+for(let dx=-2;dx<=2;dx++)
+if(chunk[y-4][x+dx]!=undefined)
+chunk[y-4][x+dx]="leaves";
+}
+
+function getBlock(x,y){
+let cx=Math.floor(x/CHUNK);
+let cy=Math.floor(y/CHUNK);
+let key=chunkKey(cx,cy);
+if(!chunks[key]) generateChunk(cx,cy);
+return chunks[key][y%CHUNK]?.[x%CHUNK];
+}
+
+function setBlock(x,y,val){
+let cx=Math.floor(x/CHUNK);
+let cy=Math.floor(y/CHUNK);
+let key=chunkKey(cx,cy);
+if(!chunks[key]) generateChunk(cx,cy);
+chunks[key][y%CHUNK][x%CHUNK]=val;
+}
+
+// ====== FLUIDS ======
+function updateFluids(){
+for(let key in chunks){
+let c=chunks[key];
+for(let y=CHUNK-2;y>=0;y--){
+for(let x=0;x<CHUNK;x++){
+if(c[y][x]=="water"&&!c[y+1][x]){
+c[y+1][x]="water";c[y][x]=null;
+}
+if(c[y][x]=="lava"&&!c[y+1][x]){
+c[y+1][x]="lava";c[y][x]=null;
+}
+}
+}
+}
+}
+
+// ====== MOBS ======
+let mobs=[];
+function spawnMob(type,x,y){
+mobs.push({type,x,y,dx:1,hp:3});
+}
+spawnMob("zombie",500,0);
+
+function updateMobs(){
+mobs.forEach(m=>{
+if(m.type=="zombie")
+m.dx=player.x<m.x?-1:1;
+else if(Math.random()<0.02)
+m.dx=Math.random()<0.5?-1:1;
+
+m.x+=m.dx;
+
+if(Math.abs(player.x-m.x)<30)
+player.hp-=0.01;
+});
+}
+
+// ====== PLAYER UPDATE ======
+function updatePlayer(){
+player.dx=0;
+if(keys["a"]) player.dx=-3;
+if(keys["d"]) player.dx=3;
+
+if(keys["w"]&&player.onGround){
+player.dy=-10;
+player.onGround=false;
+}
+
+player.dy+=GRAVITY;
+player.x+=player.dx;
+player.y+=player.dy;
+
+let tx=Math.floor((player.x+player.w/2)/TILE);
+let ty=Math.floor((player.y+player.h)/TILE);
+
+if(getBlock(tx,ty)){
+player.dy=0;
+player.onGround=true;
+player.y=ty*TILE-player.h;
+}
+
+cameraX=player.x-canvas.width/2;
+}
+
+// ====== DRAW ======
+function drawBlock(type,x,y){
+if(type=="dirt") ctx.fillStyle="#8B4513";
+if(type=="grass") ctx.fillStyle="#228B22";
+if(type=="stone") ctx.fillStyle="#777";
+if(type=="wood") ctx.fillStyle="#A0522D";
+if(type=="leaves") ctx.fillStyle="#2E8B57";
+if(type=="water") ctx.fillStyle="blue";
+if(type=="lava") ctx.fillStyle="orange";
+ctx.fillRect(x*TILE-cameraX,y*TILE,TILE,TILE);
+}
+
+function drawWorld(){
+for(let key in chunks){
+let [cx,cy]=key.split(",").map(Number);
+let chunk=chunks[key];
+for(let y=0;y<CHUNK;y++)
+for(let x=0;x<CHUNK;x++){
+let block=chunk[y][x];
+if(block)
+drawBlock(block,cx*CHUNK+x,cy*CHUNK+y);
+}
+}
+}
+
+function drawPlayer(){
+ctx.fillStyle="blue";
+ctx.fillRect(player.x-cameraX,player.y,player.w,player.h);
+}
+
+function drawMobs(){
+ctx.fillStyle="purple";
+mobs.forEach(m=>{
+ctx.fillRect(m.x-cameraX,m.y,28,28);
+});
+}
+
+// ====== INTERACTION ======
+canvas.addEventListener("mousedown",e=>{
+let x=Math.floor((e.clientX+cameraX)/TILE);
+let y=Math.floor(e.clientY/TILE);
+
+if(e.button==0){
+let b=getBlock(x,y);
+if(b){
+inventory[b]=(inventory[b]||0)+1;
+setBlock(x,y,null);
+updateUI();
+}
+}
+if(e.button==2){
+if(!getBlock(x,y)&&inventory[selected]>0){
+setBlock(x,y,selected);
+inventory[selected]--;
+updateUI();
+}
+}
+});
+canvas.oncontextmenu=e=>e.preventDefault();
+
+// ====== CRAFTING ======
+function craft(item){
+if(item=="plank"&&inventory.wood>=1){
+inventory.wood--;inventory.plank=(inventory.plank||0)+2;
+}
+if(item=="stick"&&inventory.plank>=2){
+inventory.plank-=2;inventory.stick=(inventory.stick||0)+4;
+}
+updateUI();
+}
+
+// ====== SAVE LOAD ======
+function saveGame(){
+localStorage.setItem("blockcraft",
+JSON.stringify({player,inventory,chunks}));
+}
+function loadGame(){
+let data=JSON.parse(localStorage.getItem("blockcraft"));
+if(!data) return;
+player=data.player;
+inventory=data.inventory;
+chunks=data.chunks;
+updateUI();
+}
+
+// ====== DAY NIGHT ======
+function dayNight(){
+let t=Date.now()*0.0002;
+let b=(Math.sin(t)+1)/2;
+document.body.style.background=
+`rgb(${135*b},${206*b},${235*b})`;
+}
+
+// ====== LOOP ======
+function loop(){
+ctx.clearRect(0,0,canvas.width,canvas.height);
+updatePlayer();
+updateMobs();
+updateFluids();
+drawWorld();
+drawMobs();
+drawPlayer();
+dayNight();
+requestAnimationFrame(loop);
+}
+loop();
+
+</script>
+</body>
+</html>
